@@ -331,25 +331,15 @@ def get_heatmap_expected_value(
 
     assert parzen_size >= 0.0 and parzen_size <= 1.0, f"Invalid parzen_size {parzen_size}"
 
-    if heatmaps.ndim == 3:
-        K, H, W = heatmaps.shape
-        B = 1
-        FIRST_DIM = K
-        heatmaps_flatten = heatmaps.reshape(1, K, H, W)
-    else:
-        B, K, H, W = heatmaps.shape
-        FIRST_DIM = K * B
-        heatmaps_flatten = heatmaps.reshape(B, K, H, W)
+    batched = heatmaps.ndim == 4
+    maps = heatmaps if batched else heatmaps[None]
+    B, K, H, W = maps.shape
+    kernels = _prepare_oks_kernels(K, H, W)
 
-    KERNELS = _prepare_oks_kernels(K, H, W)
-
-    heatmaps_convolved = np.zeros_like(heatmaps_flatten)
-    for k in range(K):
-        htm_flat = heatmaps_flatten[:, k, :, :].reshape(B, H, W)
-        # breakpoint()
-        # htm_conv = convolve2d(htm_flat, KERNELS[k], mode='same', boundary='symm')
-        htm_conv = convolve(htm_flat, KERNELS[k], mode="reflect")
-        heatmaps_convolved[:, k, :, :] = htm_conv.reshape(B, 1, H, W)
+    heatmaps_convolved = np.empty_like(maps)
+    for k, kernel in enumerate(kernels):
+        # The kernel has depth one, so each batch element is independent.
+        heatmaps_convolved[:, k] = convolve(maps[:, k], kernel, mode="reflect")
 
     heatmaps_convolved = heatmaps_convolved.reshape(B * K, H * W)
     y_locs, x_locs = np.unravel_index(np.argmax(heatmaps_convolved, axis=1), shape=(H, W))
@@ -358,22 +348,11 @@ def get_heatmap_expected_value(
     # Apply mean-shift to get sub-pixel locations
     locs = _get_subpixel_maximums(heatmaps_convolved.reshape(B * K, H, W), locs)
 
-    x_locs_int = np.round(x_locs).astype(int)
-    x_locs_int = np.clip(x_locs_int, 0, W - 1)
-    y_locs_int = np.round(y_locs).astype(int)
-    y_locs_int = np.clip(y_locs_int, 0, H - 1)
-    vals = heatmaps_flatten[np.arange(B), np.arange(K), y_locs_int, x_locs_int]
-
-    heatmaps_convolved = heatmaps_convolved.reshape(B, K, H, W)
-
-    if B > 1:
-        locs = locs.reshape(B, K, 2)
-        vals = vals.reshape(B, K)
-        heatmaps_convolved = heatmaps_convolved.reshape(B, K, H, W)
-    else:
-        locs = locs.reshape(K, 2)
-        vals = vals.reshape(K)
-        heatmaps_convolved = heatmaps_convolved.reshape(K, H, W)
+    # The peak coordinates follow the flattened (batch, keypoint) order.
+    vals = maps.reshape(B * K, H, W)[np.arange(B * K), y_locs, x_locs]
+    locs = locs.reshape(*heatmaps.shape[:-2], 2)
+    vals = vals.reshape(heatmaps.shape[:-2])
+    heatmaps_convolved = heatmaps_convolved.reshape(heatmaps.shape)
 
     if return_heatmap:
         return locs, vals, heatmaps_convolved
