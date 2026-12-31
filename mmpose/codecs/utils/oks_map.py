@@ -20,7 +20,8 @@ def generate_probmaps(
         keypoints_visible (np.ndarray): Keypoint visibilities in shape
             (N, K)
         sigma (float): The sigma value to control the spread of the OKS map.
-            If None, per-keypoint sigmas from COCO will be used. Default: 0.55
+            A positive value applies to all keypoints. None or a non-positive
+            value selects the 17 per-keypoint COCO sigmas. Default: 0.55
 
     Returns:
         tuple:
@@ -44,7 +45,6 @@ def generate_probmaps(
     bbox_area = np.sqrt(H / 1.25 * W / 1.25)
 
     for n, k in product(range(N), range(K)):
-        kpt_sigma = sigmas[k]
         # skip unlabled keypoints
         if keypoints_visible[n, k] < 0.5:
             continue
@@ -54,11 +54,11 @@ def generate_probmaps(
         dy = y_idx - keypoints[n, k, 1]
         dist = np.sqrt(dx**2 + dy**2)
 
-        vars = (kpt_sigma * 2) ** 2
-        s = vars * bbox_area * 2
-        s = np.clip(s, 0.55, 3.0)
         if sigma is not None and sigma > 0:
             s = sigma
+        else:
+            variance = (sigmas[k] * 2) ** 2
+            s = np.clip(variance * bbox_area * 2, 0.55, 3.0)
         e_map = dist**2 / (2 * s)
         oks_map = np.exp(-e_map)
 
