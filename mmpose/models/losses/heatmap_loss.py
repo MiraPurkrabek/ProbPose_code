@@ -601,12 +601,8 @@ class OKSHeatmapLoss(nn.Module):
         mse = F.mse_loss(output, target, reduction="none")
 
         # Smoothness loss
-        sobel_x = (
-            torch.tensor([[1, 0, -1], [2, 0, -2], [1, 0, -1]], dtype=torch.float32).view(1, 1, 3, 3).to(output.device)
-        )
-        sobel_y = (
-            torch.tensor([[1, 2, 1], [0, 0, 0], [-1, -2, -1]], dtype=torch.float32).view(1, 1, 3, 3).to(output.device)
-        )
+        sobel_x = output.new_tensor([[1, 0, -1], [2, 0, -2], [1, 0, -1]]).view(1, 1, 3, 3)
+        sobel_y = sobel_x.transpose(-1, -2)
         gradient_x = F.conv2d(output.reshape(B * K, 1, H, W), sobel_x, padding="same")
         gradient_y = F.conv2d(output.reshape(B * K, 1, H, W), sobel_y, padding="same")
         gradient = (gradient_x**2 + gradient_y**2).reshape(B, K, H, W)
