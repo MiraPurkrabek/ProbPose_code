@@ -505,7 +505,7 @@ class ProbMapHead(BaseHead):
         target_errors = np.linalg.norm(gt_coords - dt_coords, axis=2)
         assert (target_errors >= 0).all(), "Euclidean distance cannot be negative"
 
-        return target_errors
+        return torch.from_numpy(target_errors)
 
     def _oks_from_heatmaps(self, gt_heatmaps: Tensor, dt_heatmaps: Tensor, weight: Tensor) -> Tensor:
         """Calculate the OKS from heatmaps.
@@ -849,7 +849,7 @@ class ProbMapHead(BaseHead):
 
         gt_oks = gt_oks.to(device).to(dt_oks.dtype)
         oks_weight = oks_weight.to(device).to(dt_oks.dtype)
-        gt_errs = gt_errs.to(device).to(dt_errs.dtype)
+        gt_errs = gt_errs.to(device=device, dtype=dt_errs.dtype)
 
         # Reshape everything to comparable shapes
         gt_heatmaps = gt_heatmaps.view((B, C, H, W))
@@ -923,21 +923,14 @@ class ProbMapHead(BaseHead):
             )
             losses.update(acc_vis=acc_vis)
 
-            # Calculate the MAE for OKS
-            acc_oks = self.get_mae(
-                dt_oks,
-                gt_oks,
-                annotated_in > 0.5,
+            # Keep the same log keys for every batch. A zero count marks
+            # both MAEs as unavailable.
+            mae_mask = annotated_in > 0.5
+            losses.update(
+                mae_valid_keypoints=mae_mask.sum(dtype=torch.float32),
+                mae_oks=self.get_mae(dt_oks, gt_oks, mae_mask),
+                mae_err=self.get_mae(dt_errs, gt_errs, mae_mask),
             )
-            losses.update(mae_oks=acc_oks)
-
-            # Calculate the MAE for euclidean error
-            acc_err = self.get_mae(
-                dt_errs,
-                gt_errs,
-                annotated_in > 0.5,
-            )
-            losses.update(mae_err=acc_err)
 
         return losses
 
@@ -999,17 +992,12 @@ class ProbMapHead(BaseHead):
     def get_mae(self, dt, gt, mask):
         """Calculate the mean absolute error."""
         assert dt.shape == gt.shape
-        device = gt.device
-        dt = to_numpy(dt)
-        gt = to_numpy(gt)
         mask = to_numpy(mask)
+        if not mask.any():
+            return gt.new_zeros(())
 
-        dt = dt[mask]
-        gt = gt[mask]
-        mae = np.abs(dt - gt).mean()
-
-        mae = torch.tensor(mae, device=device)
-        return mae
+        mae = np.abs(to_numpy(dt)[mask] - to_numpy(gt)[mask]).mean()
+        return torch.tensor(mae, device=gt.device)
 
     def _load_state_dict_pre_hook(self, state_dict, prefix, local_meta, *args, **kwargs):
         """A hook function to convert old-version state dict of
