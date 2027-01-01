@@ -62,8 +62,8 @@ def generate_probmaps(
         e_map = dist**2 / (2 * s)
         oks_map = np.exp(-e_map)
 
-        keypoint_weights[n, k] = (oks_map.max() > 0).astype(int)
-
+        # A cropped keypoint's tail can vanish when stored as float32.
         heatmaps[k] = oks_map
+        keypoint_weights[n, k] = heatmaps[k].max() > 0
 
     return heatmaps, keypoint_weights
