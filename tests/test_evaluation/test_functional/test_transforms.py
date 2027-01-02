@@ -56,3 +56,35 @@ class TestKeypointEval(TestCase):
 
         self.assertEqual(kpt_info["num_keypoints"], 5)
         self.assertEqual(len(kpt_info["keypoints"]), 1)
+
+    def test_transform_pred_preserves_probpose_channels(self):
+        pred = dict(
+            keypoints=np.arange(12).reshape(2, 3, 2),
+            keypoint_scores=np.arange(6, dtype=np.float32).reshape(2, 3),
+            keypoint_probs=np.arange(6, dtype=np.float16).reshape(2, 3),
+            keypoints_visible=np.array([[True, False, False], [False, True, True]]),
+            keypoint_oks=np.arange(6).reshape(2, 3),
+            keypoint_error=np.arange(6).reshape(2, 3) + 10,
+            heatmaps=np.arange(24, dtype=np.float32).reshape(2, 3, 2, 2),
+        )
+        pred["heatmaps"][1] = np.nan
+        original = deepcopy(pred)
+        result = transform_pred([pred], 3, [(2, 0), (0, 2)])[0]
+        for field, values in original.items():
+            with self.subTest(field=field):
+                self.assertEqual(result[field].dtype, values.dtype)
+                np.testing.assert_array_equal(result[field][:, [0, 2]], values[:, [2, 0]])
+                if field == "heatmaps":
+                    np.testing.assert_array_equal(result[field][0, 1], 0)
+                    self.assertTrue(np.isnan(result[field][1]).all())
+                else:
+                    np.testing.assert_array_equal(result[field][:, 1], 0)
+
+    def test_transform_pred_reduces_keypoint_count(self):
+        pred = dict(
+            keypoints=np.ones((1, 17, 2)),
+            keypoint_scores=np.ones((1, 17)),
+            keypoint_probs=np.arange(17)[None],
+        )
+        result = transform_pred(pred, 2, [(15, 0), (16, 1)])
+        np.testing.assert_array_equal(result["keypoint_probs"], [[15, 16]])

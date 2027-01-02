@@ -76,17 +76,21 @@ def transform_pred(
 
     for each in pred_info:
         if "keypoints" in each:
-            keypoints = np.array(each["keypoints"])
+            # CocoMetric thresholds scores using the probability of the same joint.
+            fields = ["keypoints", "keypoint_scores"]
+            for name in ("keypoint_probs", "keypoints_visible", "keypoint_oks", "keypoint_error", "heatmaps"):
+                if name in each:
+                    fields.append(name)
 
-            N, _, C = keypoints.shape
-            new_keypoints = np.zeros((N, num_keypoints, C), dtype=keypoints.dtype)
-            new_keypoints[:, target_index] = keypoints[:, source_index]
-            each["keypoints"] = new_keypoints
-
-            keypoint_scores = np.array(each["keypoint_scores"])
-            new_scores = np.zeros((N, num_keypoints), dtype=keypoint_scores.dtype)
-            new_scores[:, target_index] = keypoint_scores[:, source_index]
-            each["keypoint_scores"] = new_scores
+            for name in fields:
+                values = np.asarray(each[name])
+                shape = (values.shape[0], num_keypoints, *values.shape[2:])
+                converted = np.zeros(shape, dtype=values.dtype)
+                converted[:, target_index] = values[:, source_index]
+                # CocoMetric uses all-NaN maps to mark missing predictions.
+                if name == "heatmaps" and np.issubdtype(values.dtype, np.floating):
+                    converted[np.isnan(values).all(axis=(1, 2, 3))] = np.nan
+                each[name] = converted
 
         if "num_keypoints" in each:
             each["num_keypoints"] = num_keypoints
