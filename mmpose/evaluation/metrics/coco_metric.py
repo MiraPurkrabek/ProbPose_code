@@ -97,6 +97,13 @@ class CocoMetric(BaseMetric):
             names to disambiguate homonymous metrics of different evaluators.
             If prefix is not provided in the argument, ``self.default_prefix``
             will be used instead. Defaults to ``None``
+        visibility_balance (str): How to balance visible and occluded
+            keypoints for ``vis_acc`` and ``vis_thr``. The default ``'sample'``
+            randomly subsamples the larger class as in the original evaluation.
+            Set ``'all'`` to maximize the mean of the two class recalls over
+            the same thresholds using all labeled in-window keypoints.
+            The resulting maximum and threshold can differ from a sampled
+            evaluation. This option does not change presence scores or OKS.
     """
 
     default_prefix: Optional[str] = "coco"
@@ -122,6 +129,7 @@ class CocoMetric(BaseMetric):
         ignore_border_points: list = [False],
         ignore_stats: list = [],
         padding: float = 1.25,
+        visibility_balance: str = "sample",
     ) -> None:
         super().__init__(collect_device=collect_device, prefix=prefix)
         self.ann_file = ann_file
@@ -186,6 +194,9 @@ class CocoMetric(BaseMetric):
         self.prob_thr = -1
         self.has_probability = True
         self.padding = padding
+        if visibility_balance not in ("sample", "all"):
+            raise ValueError("visibility_balance must be 'sample' or 'all'")
+        self.visibility_balance = visibility_balance
 
         self._compute_min_padding_in_coco()
 
@@ -973,9 +984,11 @@ class CocoMetric(BaseMetric):
                 ("vis_thr", float(vis_thr)),
             ]
         )
-        _, _ = self._do_classification_eval(
-            gt_vis, dt_vis, force_balance=True, classification_name="Visibility", verbose=True
-        )
+        if self.visibility_balance == "sample":
+            # Preserve the original random stream for subsequent evaluations.
+            self._do_classification_eval(
+                gt_vis, dt_vis, force_balance=True, classification_name="Visibility", verbose=True
+            )
 
         unique_gt_probs = np.unique(gt_probs[~np.isnan(gt_probs)])
         if len(unique_gt_probs) > 1:
@@ -1288,12 +1301,21 @@ class CocoMetric(BaseMetric):
                 else:
                     ratios_by_threshold[b] = np.sum(selected_gts) / len(selected_gts)
 
+        thresholds = np.linspace(0, 1.00, 21, endpoint=True)
         if force_balance:
             pos_num = np.sum(gts)
             neg_num = np.sum(1 - gts)
             num = min(pos_num, neg_num)
             if num == 0:
                 return -1, -1
+            if self.visibility_balance == "all":
+                # Compare integer numerators so ties pick the first threshold.
+                tp = np.sum(dts[gts, None] > thresholds, axis=0, dtype=np.int64)
+                tn = np.sum(~(dts[~gts, None] > thresholds), axis=0, dtype=np.int64)
+                scores = tp * neg_num + tn * pos_num
+                best = np.argmax(scores)
+                return scores[best] / (2.0 * pos_num * neg_num), thresholds[best]
+
             pos_idx = np.where(gts == 1)[0]
             neg_idx = np.where(gts == 0)[0]
             np.random.shuffle(pos_idx)
@@ -1306,7 +1328,6 @@ class CocoMetric(BaseMetric):
                 names = names[idx]
 
         n_samples = len(gts)
-        thresholds = np.linspace(0, 1.00, 21, endpoint=True)
         preds = dts[:, None] > thresholds
         correct = preds == gts[:, None]
         counts = np.sum(correct, axis=0)
